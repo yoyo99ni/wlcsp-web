@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WLCSP 壽命預測</title>
+<meta name="claude:search" content="互動式 WLCSP 封裝體熱循環壽命預測工具，附 3D 封裝示意標出對角截面與預測錫球位置，並在輸入恰為 FEA 設計點時對照 FEA 壽命驗證模型，版面仿 COMSOL 模擬 App 與 ANSYS optiSLang：上方工具列、左側參數表單、中央圖形視窗、右側結果面板。輸入 UBM、Cu 墊半徑、晶片厚度與 SBL 厚度，即時更新 2D 剖面圖，並以瀏覽器內的 XGBoost 模型（9,200 棵樹）預測疲勞壽命，顯示誤差帶、參數敏感度與樹累加過程，可匯出 CSV。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eceef1,#16181b);--panel:light-dark(#fff,#1f2226);--view:light-dark(#fbfbfc,#1a1c20);--ink:light-dark(#16181b,#e9ecef);--mute:light-dark(#646a73,#9aa1ab);--line:light-dark(#d5d9de,#33373d);--hd:light-dark(#f4f5f7,#24272c);--acc:#ff4f00;--si:light-dark(#4d5866,#6b7787);--sol:light-dark(#aeb4bd,#8d949e);--cu:#c8743a;--pol:light-dark(#e2c48a,#a88c58);--pcb:light-dark(#4f6b5a,#3e5547);--msk:light-dark(#2f4a3b,#27392f);--ubm:light-dark(#7a7f88,#9ca1aa);--lk:light-dark(#8fa3b8,#5f7286)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 Geist,"Noto Sans TC",system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
+.tb{display:flex;align-items:center;gap:12px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.tb h1{font-size:16px;font-weight:600;margin:0;line-height:1.2}
+.tb span{color:var(--mute);font-size:13px}
+.rb{display:flex;flex-wrap:nowrap;gap:0;background:var(--panel);border-bottom:1px solid var(--line);padding:4px 8px 0;overflow-x:auto}
+.grp{flex:none;display:flex;flex-direction:column;align-items:center;padding:0 8px;border-right:1px solid var(--line);margin-bottom:4px}
+.grp:last-child{border-right:0}
+.grp>div{display:flex;gap:2px}
+.grp>small{font-size:12px;color:var(--mute);padding:2px 0}
+.rb button{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:64px;min-height:56px;padding:6px 6px 4px;border:1px solid transparent;border-radius:4px;background:none;color:var(--ink);font:500 13px Geist,"Noto Sans TC",sans-serif;cursor:pointer}
+.rb button:hover{background:var(--hd)}
+.rb button[aria-pressed=true]{border-color:var(--line);background:var(--hd);box-shadow:inset 0 -2px 0 var(--acc)}
+.rb svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rb .ac svg{stroke:var(--acc)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.wk{flex:1;display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:8px;padding:8px;min-height:0}
+.wk>aside:first-child{grid-row:1/3}
+.rp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,1fr);overflow:visible}
+.rp>details{border-bottom:0;border-right:1px solid var(--line)}
+.rp>details:nth-of-type(4){border-right:0}
+.rp.nodb{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr)}.rp>details[hidden]{display:none}
+.rp>#msg{grid-column:1/-1;border-top:1px solid var(--line);padding-top:6px}
+.pn{background:var(--panel);border:1px solid var(--line);overflow:auto;min-height:0}
+details{border-bottom:1px solid var(--line)}
+summary{list-style:none;cursor:pointer;padding:9px 12px;font-weight:600;font-size:14px;color:var(--ink);background:var(--hd);display:flex;gap:8px;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"";width:7px;height:7px;border-right:1.6px solid var(--mute);border-bottom:1.6px solid var(--mute);transform:rotate(-45deg);transition:transform .15s}
+details[open]>summary::before{transform:rotate(45deg)}
+.fs{padding:8px 12px 12px}
+.fr{display:grid;grid-template-columns:minmax(0,1fr) 92px 30px;gap:8px;align-items:center;padding:4px 0}
+.fr label,.fr .k{font-size:14px}
+.fr .k b{font-weight:600;margin-right:6px}
+.fr input[type=number]{width:100%;font:15px Geist,sans-serif;padding:5px 7px;border:1px solid var(--line);border-radius:3px;background:var(--panel);color:var(--ink);text-align:right;min-height:34px}
+.fr input.bad{border-color:var(--acc);color:var(--acc)}
+.fr u{text-decoration:none;color:var(--mute);font-size:13px}
+.fr .v{text-align:right;font-variant-numeric:tabular-nums}
+.sl{display:flex;align-items:center;gap:8px;padding:0 0 6px;border-bottom:1px dashed var(--line);margin-bottom:4px}
+.sl input{flex:1;accent-color:var(--acc);height:26px}
+.sl small{color:var(--mute);font-size:12px;width:76px;text-align:right;font-variant-numeric:tabular-nums}
+.note{font-size:12.5px;color:var(--mute);margin:6px 0 0}
+.gw{display:flex;flex-direction:column}
+.gt{display:flex;align-items:center;gap:4px;padding:4px 8px;border-bottom:1px solid var(--line);background:var(--hd);flex-wrap:wrap}
+.gt button{min-height:32px;padding:0 10px;border:1px solid var(--line);border-radius:3px;background:var(--panel);color:var(--ink);font:13px Geist,"Noto Sans TC",sans-serif;cursor:pointer}
+.gt button[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+.gt span{margin-left:auto;color:var(--mute);font-size:12.5px}
+.cap{text-align:center;font-size:14px;padding:6px 12px 0;background:var(--view);color:var(--ink)}
+.cap small{display:block;color:var(--mute);font-size:12.5px}
+.vw{flex:1;display:flex;flex-direction:column;justify-content:center;padding:4px 12px 8px;background:var(--view);min-height:0}
+.vw[hidden]{display:none}
+#v-geo{position:relative}
+.d3{position:absolute;top:4px;right:8px;width:min(34%,250px);background:var(--panel);border:1px solid var(--line);padding:6px 8px 8px}
+.d3[hidden]{display:none}
+.d3 b{display:block;font-size:12.5px;font-weight:600}
+.d3 small{display:block;font-size:12px;color:var(--mute);line-height:1.35}
+#g3d{width:100%;height:auto;display:block;margin:2px 0}
+@media(max-width:720px){.d3{position:static;width:auto;max-width:280px;margin:0 auto 8px}}
+#geo{width:100%;height:100%;display:block}
+@media(min-width:721px){#v-geo.h3{padding-right:calc(min(34%,250px) + 24px)}}
+#msg:empty{display:none}
+svg text{font-family:Geist,"Noto Sans TC",sans-serif}
+.bigv{padding:8px 14px 0}.rp summary{padding:6px 12px}.rp .fs{padding:6px 12px 8px}
+.bigv .lb{font-size:13px;color:var(--mute)}
+.big{font-size:clamp(44px,5vw,60px);line-height:1;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:4px}
+.big small{font-size:16px;font-weight:500;color:var(--mute);margin-left:6px;letter-spacing:0}
+.nn{margin:0}.nd{font-size:12.5px;color:var(--mute)}.nh.ok{color:var(--acc)}.go{margin-top:6px;min-height:30px;padding:0 10px;border:1px solid var(--line);border-radius:3px;background:var(--panel);color:var(--ink);font:13px Geist,'Noto Sans TC',sans-serif;cursor:pointer}.go[hidden]{display:none}.nh{font-size:13px;font-weight:600;margin-bottom:2px}.nh span{font-weight:400;color:var(--mute)}#np b{color:var(--acc);font-weight:600}
+#dl b{color:var(--acc);font-weight:600}
+.gauge{position:relative;height:8px;background:var(--line);border-radius:2px;margin:12px 0 24px}
+.gauge i{position:absolute;top:-5px;width:3px;height:18px;background:var(--acc);transform:translateX(-50%)}
+.gauge u{position:absolute;top:-3px;width:2px;height:14px;background:var(--mute);transform:translateX(-50%)}
+.gauge em{position:absolute;top:14px;font-size:12px;color:var(--mute);font-style:normal;transform:translateX(-50%);white-space:nowrap}
+.gauge .lo{left:0;transform:none}.gauge .hi{right:0;left:auto;transform:none}
+.eb .tk{position:relative;overflow:hidden;height:22px;background:var(--hd);border:1px solid var(--line)}
+.eb .tk i{position:absolute;top:0;bottom:0;transform:translateX(-50%)}
+.eb .b95{background:var(--line)}.eb .bcv{background:color-mix(in srgb,var(--acc) 35%,transparent)}.eb .bte{background:color-mix(in srgb,var(--acc) 60%,transparent)}
+.eb .c{width:2px;background:var(--acc)}
+.eb .ax{display:flex;justify-content:space-between;font-size:12px;color:var(--mute);margin-top:3px;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+td{padding:5px 0;border-bottom:1px solid var(--line);vertical-align:middle}
+td:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:8px}
+td s{display:inline-block;width:10px;height:10px;margin-right:6px;vertical-align:-1px}
+.warn{display:none;margin:8px 0 0;padding:7px 9px;border-left:3px solid var(--acc);font-size:13px;background:light-dark(#fff1ea,#2a1c15)}
+.warn.on{display:block}
+#msg{font-size:12.5px;color:var(--mute);min-height:18px;padding:0 14px 10px}
+.sb{display:flex;flex-wrap:wrap;gap:4px 18px;padding:5px 16px;font-size:12.5px;color:var(--mute);background:var(--panel);border-top:1px solid var(--line)}
+.sb b{color:var(--acc);font-weight:500}
+.bar{display:inline-block;height:4px;width:120px;background:var(--line);border-radius:2px;overflow:hidden;vertical-align:middle;margin-left:6px}
+.bar i{display:block;height:100%;width:0;background:var(--acc)}
+.sr{display:grid;grid-template-columns:44px minmax(0,1fr) 120px;gap:12px;align-items:center;font-size:15px;margin:14px 0}
+.sr .tr{height:22px;background:var(--hd);border:1px solid var(--line)}
+.sr .tr i{display:block;height:100%;background:var(--mute)}
+.sr.top .tr i{background:var(--acc)}.sr.top b{color:var(--acc)}
+.sr span{text-align:right;font-variant-numeric:tabular-nums}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:10px}
+.step{border-top:2px solid var(--ink);padding-top:6px;font-size:13px}
+.step b{display:block;font-size:14px;font-weight:600}
+.step .v{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px}
+.step .s{color:var(--mute);font-size:12.5px}
+#cum{width:100%;height:300px;display:block}
+.doc{max-width:78ch;font-size:14px;align-self:center}
+.doc h3{font-size:15px;margin:14px 0 4px}
+.doc p{margin:4px 0}
+@media(max-width:1100px){.wk{grid-template-columns:minmax(0,280px) minmax(0,1fr)}.rp{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.rp>details:nth-of-type(2){border-right:0}.rp>details:nth-of-type(n+3){border-top:1px solid var(--line)}}
+@media(max-width:720px){body{height:auto}html{height:auto}.wk{grid-template-columns:minmax(0,1fr)}.wk>aside:first-child{grid-row:auto}.rp{grid-template-columns:minmax(0,1fr)}.rp>details{border-right:0;border-bottom:1px solid var(--line)}.gw{order:-2}.rp{order:-1}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.sr{grid-template-columns:36px minmax(0,1fr) 96px}}
+@media(min-width:721px){.wk{overflow:hidden;grid-template-rows:minmax(0,1fr) 250px}.rp{height:250px}.rp>details{overflow:auto}.rp td{white-space:nowrap}.nh{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+@media(prefers-reduced-motion:reduce){summary::before{transition:none}}
+</style>
+</head>
+<body>
+<div class="tb"><h1>WLCSP 熱循環壽命預測</h1><span>XGBoost 代理模型 · 研討會論文版</span></div>
+
+<div class="rb" role="toolbar" aria-label="工具列">
+  <div class="grp"><div>
+    <button id="tv2" type="button"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>TV2 基準</button>
+    <button id="mid" type="button"><svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/><circle cx="12" cy="12" r="3"/></svg>範圍中點</button>
+    <button id="undo" type="button"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>復原</button>
+  </div><small>輸入</small></div>
+  <div class="grp"><div>
+    <button type="button" data-tab="geo" aria-pressed="true" class="ac"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6"/><path d="M8 10c-1 3-1 5 0 8h8c1-3 1-5 0-8"/><path d="M3 20h18"/></svg>封裝剖面</button>
+    <button type="button" data-tab="sens" aria-pressed="false" class="ac"><svg viewBox="0 0 24 24"><path d="M4 6h14M4 12h10M4 18h6"/></svg>參數敏感度</button>
+    <button type="button" data-tab="flow" aria-pressed="false" class="ac"><svg viewBox="0 0 24 24"><path d="M3 18c4-10 7-10 9-6s5 4 9-6"/></svg>樹累加過程</button>
+  </div><small>視圖</small></div>
+  <div class="grp"><div>
+    <button id="csv" type="button"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 19h16"/></svg>匯出 CSV</button>
+    <button id="cp" type="button"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>複製結果</button>
+  </div><small>輸出</small></div>
+  <div class="grp"><div>
+    <button type="button" data-tab="doc" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>模型說明</button>
+  </div><small>文件</small></div>
+</div>
+
+<div class="wk">
+  <aside class="pn" aria-label="參數">
+    <details open><summary>幾何參數</summary><div class="fs"><div id="rows"></div>
+      <div class="warn" id="wr">有參數超出訓練範圍，樹模型不外插，結果不可信。</div>
+      <p class="note">P1、P2 依資料以半徑輸入，論文以直徑表示（×2）。</p></div></details>
+    <details open><summary>幾何計算</summary><div class="fs">
+      <div class="fr"><span class="k">錫球圓弧半徑 R</span><span class="v" id="gR">—</span><u>µm</u></div>
+      <div class="fr"><span class="k">最大鼓起半寬</span><span class="v" id="gB">—</span><u>µm</u></div>
+      <p class="note">錫球體積固定，依 P1、P2 反解圓弧（m64.py）。只用於畫圖，不是模型輸入。</p></div></details>
+    <details><summary>固定尺寸</summary><div class="fs">
+      <div class="fr"><span class="k">支撐高度</span><span class="v">160</span><u>µm</u></div>
+      <div class="fr"><span class="k">UBM 厚度</span><span class="v">8.6</span><u>µm</u></div>
+      <div class="fr"><span class="k">RDL／SBL2 厚度</span><span class="v">4</span><u>µm</u></div>
+      <div class="fr"><span class="k">Low-k 厚度</span><span class="v">5</span><u>µm</u></div>
+      <div class="fr"><span class="k">Cu 墊厚度</span><span class="v">25</span><u>µm</u></div>
+      <div class="fr"><span class="k">錫球體積</span><span class="v">8.87×10⁶</span><u>µm³</u></div>
+      <div class="fr"><span class="k">單元寬度</span><span class="v">566</span><u>µm</u></div></div></details>
+  </aside>
+
+  <section class="pn gw" aria-label="圖形視窗">
+    <div class="gt" id="gtb">
+      <button type="button" id="tDim" aria-pressed="true">尺寸標註</button>
+      <button type="button" id="tZoom" aria-pressed="true">局部放大</button>
+      <button type="button" id="t3d" aria-pressed="true">3D 位置</button>
+      <span id="gcap">左為等比例，右為薄層垂直放大 ×8</span>
+    </div>
+    <div class="cap" id="cap">—</div>
+    <div class="vw h3" id="v-geo">
+      <div class="d3" id="d3"><b>截面位置</b><svg id="g3d" role="img" aria-label="3D 封裝示意與截面位置"></svg>
+        <small>4×4 mm、10×10 球、間距 0.4 mm。沿對角線取半模型，預測<span style="color:var(--acc)">最外角錫球</span>。</small></div>
+      <svg id="geo" viewBox="-10 -700 1110 790" role="img" aria-label="WLCSP 剖面模型圖"></svg></div>
+    <div class="vw" id="v-sens" hidden>
+      <div id="sens"></div>
+      <p class="note">其他三個參數固定在目前值，單一參數掃過全範圍（11 點）時預測壽命的變化量。箭頭：參數由小到大時壽命增加（↑）或減少（↓）。</p>
+    </div>
+    <div class="vw" id="v-flow" hidden>
+      <div class="steps">
+        <div class="step"><b>1 輸入參數</b><div class="v" id="s1">—</div><div class="s">P1／P2 半徑、P3、P4（µm）</div></div>
+        <div class="step"><b>2 幾何更新</b><div class="v" id="s2">—</div><div class="s" id="s2s">錫球體積固定，反解圓弧</div></div>
+        <div class="step"><b>3 9,200 棵樹累加</b><div class="v" id="s3">—</div><div class="s">截距＋各樹葉值</div></div>
+        <div class="step"><b>4 預測壽命</b><div class="v" id="s4">—</div><div class="s">FEA 代理預測</div></div>
+      </div>
+      <svg id="cum" role="img" aria-label="預測值隨樹數累加的變化"></svg>
+    </div>
+    <div class="vw" id="v-doc" hidden><div class="doc">
+      <h3>模型</h3><p>研討會論文版，參數同儲存庫 core.py 的 XGB_PARAMS：tree_method hist、9,200 棵、max_depth 8、learning_rate 0.02、subsample 0.35、colsample_bylevel 0.8、min_child_weight 3、reg_lambda 0.1，以 train_9000（9,000 筆）訓練。本頁以 xgboost 3.1.3 重新訓練後匯出，test_601 MAE 2.92（論文 2.87）；瀏覽器推論與 Python 相差 &lt; 0.05 cycles。</p>
+      <h3>誤差</h3><p>CV MAE 3.54 取自 50 折重複 CV（rcv/exact/sum.csv）。95% 預測區間為 train_9000 五折交叉驗證殘差絕對值的第 95 百分位數（±13.4 cycles），是整體經驗區間，不隨輸入點變化；網格稀疏處（如 P4 5–7 µm）實際誤差可能更大。修訂版（exact、10,500 棵）為 CV MAE 3.06、test MAE 2.57。</p>
+      <h3>適用範圍</h3><p>P1、P2 90–120 µm（半徑，直徑 180–240）、P3 150–450 µm、P4 5–32.5 µm。預測的是 FEA 壽命，不是實驗壽命；FEA 對 TV2 實驗（1,013 cycles）約低 21%。</p>
+      <h3>模型圖</h3><p>固定尺寸取自 m64.py，PCB 只畫上緣。</p>
+    </div></div>
+  </section>
+
+  <aside class="pn rp" aria-label="預測結果">
+    <details open><summary>預測結果</summary>
+      <div class="bigv"><div class="lb">熱循環壽命 N<sub>f</sub></div>
+        <div class="big"><span id="nf">—</span><small>cycles</small></div>
+        <div class="gauge"><u id="gt"></u><i id="gi"></i><em class="lo">250</em><em id="gtl">FEA</em><em class="hi">1,660</em></div>
+
+      </div>
+    </details>
+    <details open><summary>誤差帶</summary><div class="fs eb">
+      <div class="tk"><i class="b95" id="b95"></i><i class="bcv" id="bcv"></i><i class="bte" id="bte"></i><i class="c" style="left:50%"></i></div>
+      <div class="ax"><span id="axl">—</span><span id="axc">—</span><span id="axr">—</span></div>
+      <table><tbody>
+        <tr><td><s style="background:var(--line)"></s>95% 區間 ±13.4</td><td id="i95">—</td></tr>
+        <tr><td><s style="background:color-mix(in srgb,var(--acc) 35%,transparent)"></s>±CV MAE 3.54</td><td id="icv">—</td></tr>
+        <tr><td><s style="background:color-mix(in srgb,var(--acc) 60%,transparent)"></s>±test MAE 2.87</td><td id="ite">—</td></tr>
+      </tbody></table>
+</div></details>
+    <details open><summary>FEA 資料對照</summary><div class="fs">
+        <div class="nn"><div class="nh" id="nh">—</div><div class="nd" id="nd">—</div>
+        <table><tbody>
+          <tr id="rx"><td>最近點</td><td id="nx">—</td></tr>
+          <tr><td>FEA 壽命</td><td id="nf2">—</td></tr>
+          <tr><td id="npl">模型預測</td><td id="np">—</td></tr>
+          <tr><td>來源</td><td id="ns">—</td></tr>
+        </tbody></table>
+        <button type="button" id="go" class="go">移到最近的 FEA 點驗證</button></div></div></details>
+    <details open><summary>模型資訊</summary><div class="fs"><table><tbody>
+      <tr><td>模型</td><td>XGBoost（hist）</td></tr>
+      <tr><td>樹數</td><td>9,200</td></tr>
+      <tr><td>訓練資料</td><td>train_9000</td></tr>
+      <tr><td>CV MAE（50 折）</td><td>3.54 cycles</td></tr>
+      <tr><td>test MAE（論文）</td><td>2.87 cycles</td></tr>
+      <tr><td>推論時間</td><td id="tm">—</td></tr>
+    </tbody></table></div></details>
+    <div id="msg" role="status"></div>
+  </aside>
+</div>
+
+<div class="sb"><span id="st">載入 XGBoost 模型中… <span id="pg">0</span> MB<span class="bar"><i id="pb"></i></span></span><span>適用範圍：P1、P2 90–120、P3 150–450、P4 5–32.5 µm</span><span>預測值為 FEA 壽命</span></div>
+<script>
+{
+const P=[
+  {k:'P1',n:'UBM 半徑',min:90,max:120,st:0.5,d:true},
+  {k:'P2',n:'Cu 墊半徑',min:90,max:120,st:0.5,d:true},
+  {k:'P3',n:'晶片厚度',min:150,max:450,st:1},
+  {k:'P4',n:'SBL 厚度',min:5,max:32.5,st:0.5}];
+const TV2={P1:120,P2:110,P3:330,P4:7.5};let DB=null,NN=null;
+const $=id=>document.getElementById(id);
+let x={...TV2},hist=[],M=null;
+try{const s=JSON.parse(localStorage.getItem('wlcsp-x'));if(s&&P.every(p=>typeof s[p.k]==='number'))x=s}catch(e){}
+
+$('rows').innerHTML=P.map(p=>`<div class="fr"><label class="k" for="${p.k}n"><b>${p.k}</b>${p.n}</label><input type="number" id="${p.k}n" min="${p.min}" max="${p.max}" step="any"><u>µm</u></div>
+<div class="sl"><input type="range" id="${p.k}s" min="${p.min}" max="${p.max}" step="${p.st}" aria-label="${p.k} 滑桿"><small ${p.d?`id="${p.k}d"`:''}>${p.d?'':`${p.min}–${p.max}`}</small></div>`).join('');
+const V={dim:true,zoom:true,tab:'geo'};
+
+/* ---------- geometry (port of m64.py) ---------- */
+const SO=160,VOL=8866819.22,CUT=25,UBT=8.6,RDT=4,LKT=5,RDH=125,HW=283;
+function center(x1,y1,x2,y2,r){const dx=x2-x1,dy=y2-y1,d=Math.hypot(dx,dy),mx=(x1+x2)/2,my=(y1+y2)/2,h=Math.sqrt(r*r-(d/2)**2),ux=-dy/d,uy=dx/d;const a=[mx+h*ux,my+h*uy],b=[mx-h*ux,my-h*uy];return a[0]>b[0]?a:b}
+function hwAt(c,r,y){return -(c[0]-Math.sqrt(Math.max(r*r-(y-c[1])**2,0)))}
+function vol(r,u,cu){const c=center(-u,SO,-cu,0,r);let V=0,n=200,pv=Math.PI*hwAt(c,r,0)**2;for(let k=1;k<=n;k++){const v=Math.PI*hwAt(c,r,SO*k/n)**2;V+=(pv+v)/2*SO/n;pv=v}return V}
+function solveR(u,cu){const d=Math.hypot(u-cu,SO);let lo=d/2+1e-6,hi=lo*20;for(let i=0;i<100;i++){const m=(lo+hi)/2;if(vol(m,u,cu)>VOL)lo=m;else hi=m}return(lo+hi)/2}
+
+function drawGeo(){
+  const u=x.P1,cu=x.P2,t3=x.P3,t4=x.P4,r=solveR(u,cu),c=center(-u,SO,-cu,0,r);
+  let bul=0;const L=[],R=[];
+  for(let k=0;k<=60;k++){const y=SO*k/60,h=hwAt(c,r,y);bul=Math.max(bul,h);L.push([HW-h,y]);R.push([HW+h,y])}
+  const Y=v=>-v,f=v=>v.toFixed(1);
+  const yU=SO,yR=yU+UBT,yS=yR+RDT,yL=yS+t4,yC=yL+LKT,yT=yC+t3;
+  const rect=(x0,y0,w,h,fill,extra='')=>`<rect x="${f(x0)}" y="${f(Y(y0+h))}" width="${f(w)}" height="${f(h)}" fill="${fill}" ${extra}/>`;
+  const ball='M'+L.map(p=>f(p[0])+' '+f(Y(p[1]))).join(' L')+' L'+R.reverse().map(p=>f(p[0])+' '+f(Y(p[1]))).join(' L')+'Z';
+  const lab=(y,txt,col='var(--ink)')=>`<line x1="${HW*2+4}" y1="${f(Y(y))}" x2="${HW*2+30}" y2="${f(Y(y))}" stroke="var(--mute)" stroke-width="1"/><text x="${HW*2+36}" y="${f(Y(y)+5)}" font-size="16" fill="${col}">${txt}</text>`;
+  const dimH=(y,w,txt,dy,tc='var(--acc)')=>`<g stroke="var(--acc)" stroke-width="1.6"><line x1="${f(HW-w)}" y1="${f(Y(y)+dy)}" x2="${f(HW+w)}" y2="${f(Y(y)+dy)}"/><line x1="${f(HW-w)}" y1="${f(Y(y)+dy-6)}" x2="${f(HW-w)}" y2="${f(Y(y)+dy+6)}"/><line x1="${f(HW+w)}" y1="${f(Y(y)+dy-6)}" x2="${f(HW+w)}" y2="${f(Y(y)+dy+6)}"/></g><text x="${HW}" y="${f(Y(y)+dy+(dy<0?-8:20))}" text-anchor="middle" font-size="21" font-weight="700" fill="${tc}">${txt}</text>`;
+  const dimV=(xx,y0,y1,txt,tc='#fff')=>`<g stroke="var(--acc)" stroke-width="1.6"><line x1="${xx}" y1="${f(Y(y0))}" x2="${xx}" y2="${f(Y(y1))}"/><line x1="${xx-6}" y1="${f(Y(y0))}" x2="${xx+6}" y2="${f(Y(y0))}"/><line x1="${xx-6}" y1="${f(Y(y1))}" x2="${xx+6}" y2="${f(Y(y1))}"/></g><text x="${xx-10}" y="${f(Y((y0+y1)/2)+7)}" font-size="21" font-weight="700" text-anchor="end" fill="${tc}">${txt}</text>`;
+  // zoom inset: world x in [HW, 2HW], y in [z0, z1], scaled
+  const z0=SO-16,z1=yC+16,K=8,IX=640,IW=210,sx=IW/HW,IB=60;
+  const ZX=v=>IX+(v-HW)*sx,ZY=v=>IB-(v-z0)*K;
+  const zr=(x0,y0,w,h,fill,ex='')=>`<rect x="${f(ZX(x0))}" y="${f(ZY(y0+h))}" width="${f(w*sx)}" height="${f(h*K)}" fill="${fill}" ${ex}/>`;
+  const zb=[];for(let k=0;k<=20;k++){const y=z0+(SO-z0)*k/20;zb.push([ZX(HW+hwAt(c,r,y)),ZY(y)])}
+  const zball=`M${f(ZX(HW))} ${f(ZY(z0))} L`+zb.map(p=>f(p[0])+' '+f(p[1])).join(' L')+` L${f(ZX(HW))} ${f(ZY(SO))}Z`;
+  const zl=(y,txt,col='var(--ink)',w='400')=>`<line x1="${IX+IW+4}" y1="${f(ZY(y))}" x2="${IX+IW+18}" y2="${f(ZY(y))}" stroke="var(--mute)"/><text x="${IX+IW+22}" y="${f(ZY(y)+5)}" font-size="21" font-weight="${w}" fill="${col}">${txt}</text>`;
+  $('geo').innerHTML=`
+  <defs><linearGradient id="gs" x1="0" x2="1"><stop offset="0" stop-color="var(--sol)"/><stop offset=".45" stop-color="#e8ebef"/><stop offset="1" stop-color="var(--sol)"/></linearGradient>
+  <clipPath id="zc"><rect x="${IX}" y="${f(ZY(z1))}" width="${IW}" height="${f((z1-z0)*K)}"/></clipPath></defs>
+  ${rect(0,-70,HW*2,70,'var(--pcb)')}
+  ${rect(0,0,HW-bul,30,'var(--msk)')}${rect(HW+bul,0,HW-bul,30,'var(--msk)')}
+  <path d="${ball}" fill="url(#gs)" stroke="var(--mute)" stroke-width="1"/>
+  ${rect(HW-cu,0,cu*2,CUT,'var(--cu)')}
+  ${rect(HW-u,yU,u*2,UBT,'var(--ubm)')}
+  ${rect(0,yR,HW*2,RDT,'var(--pol)')}${rect(HW-RDH,yR,RDH*2,RDT,'var(--cu)')}
+  ${rect(0,yS,HW*2,t4,'var(--pol)')}
+  ${rect(0,yL,HW*2,LKT,'var(--lk)')}
+  ${rect(0,yC,HW*2,t3,'var(--si)')}
+  <text x="${HW}" y="${f(Y(yC+t3/2)+7)}" text-anchor="middle" font-size="26" fill="#fff">矽晶片</text>
+  <text x="${HW}" y="${f(Y(-40)+6)}" text-anchor="middle" font-size="20" fill="#fff">PCB</text>
+  <text x="${HW}" y="${f(Y(95))}" text-anchor="middle" font-size="22" fill="#222">錫球</text>
+  <text x="60" y="${f(Y(15)+7)}" text-anchor="middle" font-size="18" fill="#fff">防焊層</text>
+  <text x="${HW}" y="${f(Y(12)+7)}" text-anchor="middle" font-size="18" fill="#fff">Cu 墊</text>
+  ${V.zoom?`<rect x="${HW}" y="${f(Y(z1))}" width="${HW}" height="${f(z1-z0)}" fill="none" stroke="var(--acc)" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <line x1="${HW*2}" y1="${f(Y(z1))}" x2="${IX}" y2="${f(ZY(z1))}" stroke="var(--acc)" stroke-dasharray="5 4"/>
+  <line x1="${HW*2}" y1="${f(Y(z0))}" x2="${IX}" y2="${f(ZY(z0))}" stroke="var(--acc)" stroke-dasharray="5 4"/>
+  <g clip-path="url(#zc)">
+   ${zr(HW,z0,HW,40,'var(--bg)')}<path d="${zball}" fill="url(#gs)"/>
+   ${zr(HW,yU,u,UBT,'var(--ubm)')}
+   ${zr(HW,yR,HW,RDT,'var(--pol)')}${zr(HW,yR,RDH,RDT,'var(--cu)')}
+   ${zr(HW,yS,HW,t4,'var(--pol)')}${zr(HW,yL,HW,LKT,'var(--lk)')}${zr(HW,yC,HW,40,'var(--si)')}
+  </g>
+  <rect x="${IX}" y="${f(ZY(z1))}" width="${IW}" height="${f((z1-z0)*K)}" fill="none" stroke="var(--acc)" stroke-width="1.5"/>
+  <g stroke="var(--acc)" stroke-width="2"><line x1="${IX+IW*0.75}" y1="${f(ZY(yS))}" x2="${IX+IW*0.75}" y2="${f(ZY(yL))}"/></g>
+  <text x="${IX}" y="${f(ZY(z1)-10)}" font-size="20" fill="var(--acc)">局部放大（垂直 ×${K.toFixed(1)}）</text>
+  ${zl(yC+8,'晶片')}${zl(yL+LKT/2,'Low-k 5')}${zl(yS+t4/2,`SBL1＝P4 ${f(t4)}`,'var(--acc)','700')}${zl(yR+RDT/2,'RDL 4')}${zl(yU+UBT/2,'UBM 8.6')}${zl(z0+6,'錫球')}
+`:''}
+  ${V.dim?`${dimH(yU,u,`P1 ⌀${f(u*2)}`,0,"#222")}
+  ${dimH(0,cu,`P2 ⌀${f(cu*2)}`,0,"#fff")}
+  ${dimV(HW*2-30,yC,yT,`P3 ${f(t3)}`)}${V.zoom?'':dimV(-8,yS,yL,`P4 ${f(t4)}`,'var(--acc)')}`:''}`;
+  $('geo').setAttribute('viewBox',V.zoom?'-10 -700 1110 790':'-170 -700 800 790');
+  // fix label overlap for dims
+  return {r,bul};
+}
+
+/* ---------- model ---------- */
+function unplane(u8,n,size){const o=new Uint8Array(n*size);for(let b=0;b<size;b++){const p=b*n;for(let i=0;i<n;i++)o[i*size+b]=u8[p+i]}return o.buffer}
+function decode(buf){
+  const dv=new DataView(buf);let p=0;const g=()=>{const v=dv.getUint32(p,true);p+=4;return v};
+  const n=g(),N=g(),NL=g(),tl=[g(),g(),g(),g()];
+  const base=dv.getFloat64(p,true),sc=dv.getFloat64(p+8,true);p+=16;
+  const T=tl.map(k=>{const a=new Float32Array(buf.slice(p,p+4*k));p+=4*k;return a});
+  const S=new Uint32Array(buf.slice(p,p+4*n));p+=4*n;
+  const LS=new Uint32Array(buf.slice(p,p+4*n));p+=4*n;
+  const F=new Uint8Array(buf.slice(p,p+N));p+=N;
+  const A=new Uint16Array(unplane(new Uint8Array(buf,p,2*N),N,2));p+=2*N;
+  const B=new Uint16Array(unplane(new Uint8Array(buf,p,2*N),N,2));p+=2*N;
+  const LQ=new Int16Array(unplane(new Uint8Array(buf,p,2*NL),NL,2));
+  const TH=new Float32Array(N);for(let i=0;i<N;i++)if(F[i]!==255)TH[i]=T[F[i]][B[i]];
+  return{n,base,sc,S,LS,F,A,TH,LQ};
+}
+let trace=new Float64Array(9200);
+function predict(v){
+  const f=Float32Array.from(v),{S,LS,F,A,TH,LQ,sc,n,base}=M;let s=0;
+  for(let t=0;t<n;t++){const o=S[t];let k=0,q;while((q=F[o+k])!==255)k=A[o+k]+(f[q]<TH[o+k]?0:1);s+=LQ[LS[t]+A[o+k]]*sc;trace[t]=base+s}
+  return base+s;
+}
+async function load(){
+  const res=await fetch('mdl.txt');if(!res.ok)throw new Error('HTTP '+res.status);
+  const tot=5769852,rd=res.body.getReader(),parts=[];let got=0;
+  for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;$('pg').textContent=(got/1e6).toFixed(1)+' / '+(tot/1e6).toFixed(1);$('pb').style.width=Math.min(100,got/tot*100)+'%'}
+  const b64=await new Blob(parts).text(),bin=atob(b64.trim()),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
+  let blob=new Blob([u8]);const head=new Uint8Array(await blob.slice(0,2).arrayBuffer());
+  if(head[0]===0x1f&&head[1]===0x8b)blob=await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+  M=decode(await blob.arrayBuffer());trace=new Float64Array(M.n);
+  $('st').innerHTML='模型已載入：<b>9,200 棵樹</b>，瀏覽器內推論';
+  update();
+}
+
+/* ---------- cumulative chart ---------- */
+const cum=$('cum');
+function drawCum(){
+  if(!M)return;const W=cum.clientWidth,H=cum.clientHeight,pl=58,pr=16,pt=14,pb=38;
+  let lo=Infinity,hi=-Infinity;const NT=M.n,step=Math.max(1,Math.floor(NT/600)),pts=[[0,M.base]];
+  for(let t=0;t<NT;t+=step)pts.push([t+1,trace[t]]);pts.push([NT,trace[NT-1]]);
+  for(const p of pts){lo=Math.min(lo,p[1]);hi=Math.max(hi,p[1])}
+  const pad=(hi-lo)*.08||10;lo-=pad;hi+=pad;
+  const X=t=>pl+(W-pl-pr)*t/NT,Yv=v=>pt+(H-pt-pb)*(1-(v-lo)/(hi-lo));
+  const yt=[lo+pad,(lo+hi)/2,hi-pad].map(v=>`<line x1="${pl}" x2="${W-pr}" y1="${Yv(v)}" y2="${Yv(v)}" stroke="var(--line)"/><text x="${pl-8}" y="${Yv(v)+4}" font-size="13" text-anchor="end" fill="var(--mute)">${Math.round(v)}</text>`).join('');
+  const xt=[0,2500,5000,7500,NT].map(t=>`<text x="${X(t)}" y="${H-pb+18}" font-size="13" text-anchor="${t?t===NT?'end':'middle':'start'}" fill="var(--mute)">${t.toLocaleString()}</text>`).join('');
+  const fin=trace[NT-1];
+  cum.innerHTML=`${yt}${xt}<text x="${(W+pl)/2}" y="${H-4}" font-size="13" text-anchor="middle" fill="var(--mute)">累加的樹數</text>
+  <polyline fill="none" stroke="var(--ink)" stroke-width="2" points="${pts.map(p=>X(p[0]).toFixed(1)+','+Yv(p[1]).toFixed(1)).join(' ')}"/>
+  <circle cx="${X(0)}" cy="${Yv(M.base)}" r="4" fill="var(--mute)"/><text x="${X(0)+8}" y="${Yv(M.base)+(M.base>fin?-8:16)}" font-size="13" fill="var(--mute)">初始值 ${M.base.toFixed(1)}</text>
+  <circle cx="${X(NT)}" cy="${Yv(fin)}" r="5" fill="var(--acc)"/><text x="${X(NT)-8}" y="${Yv(fin)+(fin>M.base?18:-10)}" font-size="14" font-weight="700" text-anchor="end" fill="var(--acc)">${fin.toFixed(1)}</text>`;
+}
+const ro=new ResizeObserver(drawCum);ro.observe(cum);
+
+/* ---------- UI ---------- */
+function nearest(){
+  if(!DB||!M)return;const R=[30,30,300,27.5],q=[x.P1,x.P2,x.P3,x.P4];let bi=-1,bd=1e9;
+  for(let i=0;i<DB.n;i++){let d=0;for(let k=0;k<4;k++){const t=(DB.a[i*6+k]-q[k])/R[k];d+=t*t}if(d<bd){bd=d;bi=i}}
+  const p=[0,1,2,3].map(k=>DB.a[bi*6+k]),c=DB.a[bi*6+4],t=DB.a[bi*6+5],keep=trace.slice(),yp=predict(p);trace.set(keep);
+  const on=p.every((v,k)=>Math.abs(v-q[k])<0.05);
+  NN={p,c,t,y:yp,d:Math.sqrt(bd/4),on};const e=yp-c;
+  $('nh').textContent=on?'此設計有 FEA 資料：驗證模型':'此設計無 FEA 資料，僅有模型預測';$('nh').classList.toggle('ok',on);
+  $('nd').textContent=on?'下表為同一設計點的 FEA 壽命與模型預測':`最近的 FEA 點僅供參考（正規化距離 ${(NN.d*100).toFixed(1)}%）`;
+  $('rx').hidden=on;$('go').hidden=on;
+  $('nx').textContent=p.map(v=>+v.toFixed(1)).join('/');
+  $('nf2').textContent=c.toFixed(1)+' cycles';
+  $('npl').textContent=on?'模型預測':'模型在該點誤差';
+  $('np').innerHTML=on?`${yp.toFixed(1)}（誤差 <b>${e>=0?'+':''}${e.toFixed(1)}</b>）`:`<b>${e>=0?'+':''}${e.toFixed(1)}</b>`;
+  $('ns').textContent=t?'訓練點':'獨立驗證點';
+}
+function noDB(){const d=$('nh').closest('details');d.hidden=true;document.querySelector('.rp').classList.add('nodb');$('gt').style.display='none';$('gtl').style.display='none'}
+async function loadDB(){
+  let res;try{res=await fetch('fea.csv')}catch(e){}
+  if(!res||!res.ok){noDB();return}
+  const tx=await res.text(),L=tx.trim().split('\n').slice(1),a=new Float64Array(L.length*6);
+  L.forEach((l,i)=>l.split(',').forEach((v,k)=>a[i*6+k]=+v));DB={a,n:L.length};update();
+}
+function sync(){for(const p of P){$(p.k+'s').value=x[p.k];$(p.k+'n').value=x[p.k];if(p.d)$(p.k+'d').textContent=`⌀ ${(x[p.k]*2).toFixed(1)}`}}
+function update(){
+  try{localStorage.setItem('wlcsp-x',JSON.stringify(x))}catch(e){}
+  let bad=false;for(const p of P){const b=!(x[p.k]>=p.min&&x[p.k]<=p.max);$(p.k+'n').classList.toggle('bad',b);bad=bad||b}
+  $('wr').classList.toggle('on',bad);
+  const g=(x.P1>=60&&x.P2>=60&&x.P1<=150&&x.P2<=150)?drawGeo():null;
+  $('s1').textContent=`${x.P1} / ${x.P2} / ${x.P3} / ${x.P4}`;
+  const ttl={geo:['剖面','單一錫球單元，軸對稱，寬 566 µm'],sens:['參數敏感度','單一參數掃過全範圍時的壽命變化量'],flow:['樹累加過程','預測值隨累加樹數的變化']}[V.tab]||['',''];
+  $('cap').innerHTML=`${ttl[0]}：P1 ⌀${x.P1*2}、P2 ⌀${x.P2*2}、P3 ${x.P3}、P4 ${x.P4} µm<small>${ttl[1]}</small>`;
+  if(g){$('gR').textContent=g.r.toFixed(1);$('gB').textContent=g.bul.toFixed(1);$('s2').textContent=`R = ${g.r.toFixed(1)} µm`;$('s2s').textContent=`錫球體積固定，最大鼓起半寬 ${g.bul.toFixed(1)} µm`}
+  try{draw3d()}catch(e){}
+  if(!M)return;
+  const t0=performance.now(),y=predict([x.P1,x.P2,x.P3,x.P4]),dt=performance.now()-t0;
+  $('nf').textContent=Math.round(y).toLocaleString();
+  nearest();
+  const pos=v=>Math.max(0,Math.min(100,(v-250)/(1660-250)*100))+'%';
+  $('gi').style.left=pos(y);if(NN){const v=NN.on?'':'none';$('gt').style.display=v;$('gtl').style.display=v;$('gt').style.left=pos(NN.c);$('gtl').style.left=pos(NN.c)}
+  $('tm').textContent=dt.toFixed(1)+' ms';
+  $('s3').textContent=`${M.base.toFixed(1)} ${y>=M.base?'+':'−'} ${Math.abs(y-M.base).toFixed(1)}`;
+  $('s4').textContent=y.toFixed(1)+' cycles';
+  band(y);last.y=y;drawCum();
+  cancelAnimationFrame(sensT);sensT=requestAnimationFrame(sens);
+}
+const E={p95:13.4,cv:3.54,te:2.87},last={y:null,s:[]};let sensT=0;
+function band(y){
+  const S=16,pc=v=>(50+v/S*50)+'%',w=v=>(v/S*100)+'%';
+  [['b95',E.p95],['bcv',E.cv],['bte',E.te]].forEach(([id,v])=>{$(id).style.left='50%';$(id).style.width=w(v)});
+  $('axl').textContent=(y-S).toFixed(0);$('axc').textContent=y.toFixed(1);$('axr').textContent=(y+S).toFixed(0);
+  const rg=v=>`${(y-v).toFixed(1)} – ${(y+v).toFixed(1)}`;
+  $('i95').textContent=rg(E.p95);$('icv').textContent=rg(E.cv);$('ite').textContent=rg(E.te);
+}
+function sens(){
+  if(!M)return;const n=11,keep=trace.slice();
+  const s=P.map((p,i)=>{let lo=Infinity,hi=-Infinity;const v=[x.P1,x.P2,x.P3,x.P4];let a=0,b=0;
+    for(let k=0;k<n;k++){v[i]=p.min+(p.max-p.min)*k/(n-1);const q=predict(v);lo=Math.min(lo,q);hi=Math.max(hi,q);if(k===0)a=q;if(k===n-1)b=q}
+    return{k:p.k,n:p.n,d:hi-lo,dir:b-a}});
+  trace.set(keep);
+  s.sort((a,b)=>b.d-a.d);last.s=s;const mx=s[0].d||1;
+  $('sens').innerHTML=s.map((r,i)=>`<div class="sr${i?'':' top'}"><b>${r.k}</b><div class="tr"><i style="width:${(r.d/mx*100).toFixed(1)}%"></i></div><span>${r.d.toFixed(0)} cycles ${r.dir>=0?'↑':'↓'}</span></div>`).join('');
+}
+function rows(){
+  const y=last.y,o=[['項目','數值','單位'],
+    ['P1 UBM 半徑',x.P1,'µm'],['P1 UBM 直徑',x.P1*2,'µm'],['P2 Cu 墊半徑',x.P2,'µm'],['P2 Cu 墊直徑',x.P2*2,'µm'],
+    ['P3 晶片厚度',x.P3,'µm'],['P4 SBL 厚度',x.P4,'µm'],
+    ['預測壽命',y.toFixed(1),'cycles'],...(NN?[['最近 FEA 點 P1/P2/P3/P4',`${NN.p.join('/')}`,'µm'],['最近 FEA 點距離',(NN.d*100).toFixed(2),'%'],['此設計有 FEA 資料',NN.on?'是':'否',''],['最近 FEA 壽命',NN.c.toFixed(1),'cycles'],['模型在該點預測',NN.y.toFixed(1),'cycles'],['模型在該點誤差',(NN.y-NN.c).toFixed(1),'cycles'],['該點是否用於訓練',NN.t?'是':'否','']]:[]),
+    ['95% 區間下限',(y-E.p95).toFixed(1),'cycles'],['95% 區間上限',(y+E.p95).toFixed(1),'cycles'],
+    ['CV MAE（50 折）',E.cv,'cycles'],['test_601 MAE（論文）',E.te,'cycles']];
+  last.s.forEach((r,i)=>o.push([`敏感度第 ${i+1} 名 ${r.k}`,r.d.toFixed(1),'cycles']));
+  o.push(['模型','XGBoost hist 9,200 棵（研討會論文版）','']);return o;
+}
+$('csv').onclick=async()=>{
+  if(last.y==null)return;
+  const t='\ufeff'+rows().map(r=>r.map(c=>{c=String(c);return /[",\n]/.test(c)?'"'+c.replace(/"/g,'""')+'"':c}).join(',')).join('\r\n');
+  try{const fn=`wlcsp_${x.P1}_${x.P2}_${x.P3}_${x.P4}.csv`;
+    if(!window.claude){const u=URL.createObjectURL(new Blob([t],{type:'text/csv'})),el=document.createElement('a');el.href=u;el.download=fn;document.body.appendChild(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);$('msg').textContent='已匯出 CSV。';return}
+    const d=await window.claude.use('downloads');if(!d){$('msg').textContent='這個檢視無法下載檔案，請改用「複製結果」。';return}
+    await d.save({filename:fn,data:t});$('msg').textContent='已匯出 CSV。'}
+  catch(e){$('msg').textContent=e&&e.code==='declined'?'已取消下載。':'下載失敗，請改用「複製結果」。'}
+};
+$('cp').onclick=async()=>{
+  if(last.y==null)return;
+  const t=rows().slice(1).map(r=>`${r[0]}\t${r[1]}${r[2]?' '+r[2]:''}`).join('\n');
+  try{await navigator.clipboard.writeText(t);$('msg').textContent='已複製到剪貼簿。'}catch(e){$('msg').textContent='無法存取剪貼簿。'}
+};
+function set(nx){hist.push({...x});if(hist.length>50)hist.shift();x=nx;sync();update()}
+for(const p of P){
+  $(p.k+'s').addEventListener('input',e=>{x[p.k]=+e.target.value;sync();update()});
+  $(p.k+'s').addEventListener('pointerdown',()=>hist.push({...x}));
+  $(p.k+'n').addEventListener('change',e=>{const v=parseFloat(e.target.value);if(!isNaN(v))set({...x,[p.k]:v})});
+}
+$('tv2').onclick=()=>set({...TV2});
+$('mid').onclick=()=>set(Object.fromEntries(P.map(p=>[p.k,(p.min+p.max)/2])));
+$('undo').onclick=()=>{if(hist.length){x=hist.pop();sync();update()}};
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{V.tab=b.dataset.tab;
+  document.querySelectorAll('[data-tab]').forEach(o=>o.setAttribute('aria-pressed',o===b));
+  for(const t of ['geo','sens','flow','doc'])$('v-'+t).hidden=t!==V.tab;
+  $('gtb').style.display=V.tab==='geo'?'':'none';$('cap').style.display=V.tab==='doc'?'none':'';
+  update()});
+const tg=(id,k)=>{$(id).onclick=()=>{V[k]=!V[k];$(id).setAttribute('aria-pressed',V[k]);$('gcap').textContent=V.zoom?'左為等比例，右為薄層垂直放大 ×8':'等比例';update()}};
+tg('tDim','dim');tg('tZoom','zoom');
+$('t3d').onclick=()=>{const h=!$('d3').hidden;$('d3').hidden=h;$('v-geo').classList.toggle('h3',!h);$('t3d').setAttribute('aria-pressed',!h)};
+function draw3d(){
+  const N=10,PI=0.4,H=2,BR=0.125,ZS=2.2,S=46,c=Math.cos(Math.PI/6),sn=0.5;
+  const zb=0.16*ZS,zc=zb+0.02*ZS,zt=zc+x.P3/1000*ZS,PH=2.9,pt=0.12*ZS;
+  const ca=Math.cos(0.55),sa=Math.sin(0.55),P=(X,Y,Z)=>[(X*ca-Y*sa)*S,(X*sa+Y*ca)*0.55*S-Z*S],pp=a=>a.map(p=>P(...p).map(v=>v.toFixed(1)).join(',')).join(' ');
+  const poly=(a,fill,ex='')=>`<polygon points="${pp(a)}" fill="${fill}" ${ex}/>`;
+  let o='';
+  // PCB slab
+  o+=poly([[-PH,-PH,0],[PH,-PH,0],[PH,PH,0],[-PH,PH,0]],'var(--pcb)');
+  o+=poly([[-PH,PH,0],[PH,PH,0],[PH,PH,-pt],[-PH,PH,-pt]],'var(--msk)');
+  o+=poly([[PH,-PH,0],[PH,PH,0],[PH,PH,-pt],[PH,-PH,-pt]],'var(--msk)');
+  // balls back to front
+  const bs=[];for(let i=0;i<N;i++)for(let j=0;j<N;j++)bs.push([(i-4.5)*PI,(j-4.5)*PI,i===9&&j===9]);
+  bs.sort((a,b)=>(a[0]*sa+a[1]*ca)-(b[0]*sa+b[1]*ca));
+  const ball=([X,Y,hot])=>{const[a,b]=P(X,Y,zb/2);return `<ellipse cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" rx="${(BR*S*0.95).toFixed(1)}" ry="${(BR*S*0.55+zb*S*0.3).toFixed(1)}" fill="${hot?'var(--acc)':'var(--sol)'}" stroke="${hot?'var(--acc)':'var(--mute)'}" stroke-width=".6"/>`};
+  o+=bs.filter(b=>!b[2]).map(ball).join('');
+  // chip box translucent
+  o+=poly([[-H,-H,zt],[H,-H,zt],[H,H,zt],[-H,H,zt]],'color-mix(in srgb,var(--si) 45%,transparent)','stroke="var(--si)" stroke-width=".8"');
+  o+=poly([[-H,H,zt],[H,H,zt],[H,H,zc],[-H,H,zc]],'color-mix(in srgb,var(--si) 60%,transparent)','stroke="var(--si)" stroke-width=".8"');
+  o+=poly([[H,-H,zt],[H,H,zt],[H,H,zc],[H,-H,zc]],'color-mix(in srgb,var(--si) 75%,transparent)','stroke="var(--si)" stroke-width=".8"');
+  o+=ball(bs.find(b=>b[2]));
+  // section plane along diagonal (center -> beyond corner)
+  const e=2.45;o+=poly([[0,0,-pt],[e,e,-pt],[e,e,zt],[0,0,zt]],'color-mix(in srgb,var(--acc) 32%,transparent)','stroke="var(--acc)" stroke-width="1.6"');
+  const [hx,hy]=P(1.8,1.8,0),[cx2,cy2]=P(0,0,zt);
+  o+=`<line x1="${cx2.toFixed(1)}" y1="${cy2.toFixed(1)}" x2="${P(e,e,zt)[0].toFixed(1)}" y2="${P(e,e,zt)[1].toFixed(1)}" stroke="var(--acc)" stroke-width="2"/>`;
+  o+=`<line x1="${(hx+6).toFixed(1)}" y1="${(hy+6).toFixed(1)}" x2="${(hx+40).toFixed(1)}" y2="${(hy+30).toFixed(1)}" stroke="var(--acc)"/><text x="${(hx+44).toFixed(1)}" y="${(hy+38).toFixed(1)}" font-size="22" fill="var(--acc)" font-weight="600">預測錫球</text>`;
+  
+  const g=$('g3d');g.innerHTML=o;const bb=g.getBBox();g.setAttribute('viewBox',`${(bb.x-4).toFixed(0)} ${(bb.y-4).toFixed(0)} ${(bb.width+8).toFixed(0)} ${(bb.height+8).toFixed(0)}`);
+}
+$('go').onclick=()=>{if(NN&&!NN.on)set({P1:+NN.p[0].toFixed(4),P2:+NN.p[1].toFixed(4),P3:+NN.p[2].toFixed(4),P4:+NN.p[3].toFixed(4)})};
+sync();update();
+load().then(loadDB).catch(e=>{$('st').textContent='載入失敗：'+e.message});
+}
+</script>
+</body>
+</html>
