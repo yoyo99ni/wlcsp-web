@@ -347,9 +347,11 @@ function predict(v){
   return base+s;
 }
 async function load(){
+  const emb=document.getElementById('mdlb');let parts=[];
+  if(emb)parts=[emb.textContent];else{
   const res=await fetch('mdl.txt');if(!res.ok)throw new Error('HTTP '+res.status);
-  const tot=5769852,rd=res.body.getReader(),parts=[];let got=0;
-  for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;$('pg').textContent=(got/1e6).toFixed(1)+' / '+(tot/1e6).toFixed(1);$('pb').style.width=Math.min(100,got/tot*100)+'%'}
+  const tot=5769852,rd=res.body.getReader();let got=0;
+  for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;$('pg').textContent=(got/1e6).toFixed(1)+' / '+(tot/1e6).toFixed(1);$('pb').style.width=Math.min(100,got/tot*100)+'%'}}
   const b64=await new Blob(parts).text(),bin=atob(b64.trim()),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
   let blob=new Blob([u8]);const head=new Uint8Array(await blob.slice(0,2).arrayBuffer());
   if(head[0]===0x1f&&head[1]===0x8b)blob=await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
